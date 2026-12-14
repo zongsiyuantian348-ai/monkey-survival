@@ -1,0 +1,731 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>MONKEY SURVIVOR</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#14251b;color:white;font-family:system-ui,sans-serif;overflow:hidden;touch-action:none}
+canvas{display:block;width:100vw;height:100dvh;background:#477b43}
+#hud{position:absolute;top:8px;left:8px;right:8px;display:flex;justify-content:space-between;pointer-events:none;font-size:13px;text-shadow:1px 2px 3px #000}
+.panel{background:#14251bd9;padding:7px 10px;border-radius:10px;border:1px solid #ffffff40}
+#bottom{position:absolute;bottom:12px;left:0;right:0;display:flex;justify-content:space-between;align-items:end;padding:0 18px;pointer-events:none}
+.joy{width:116px;height:116px;border-radius:50%;background:#ffffff25;border:2px solid #ffffff70;position:relative;pointer-events:auto;touch-action:none}
+.knob{position:absolute;width:46px;height:46px;border-radius:50%;background:#ffffffa8;border:2px solid white;left:33px;top:33px}
+#attackJoy{background:#ffb34735;border-color:#ffdc8a}
+#attackJoy .knob{background:#ffdc8a}
+#special{pointer-events:auto;background:#e5a82e;border:2px solid #fff2a3;color:#382100;border-radius:50%;width:68px;height:68px;font-weight:bold;font-size:12px}
+#special:disabled{opacity:.35}
+#overlay{position:absolute;inset:0;background:#07130eef;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;z-index:10}
+#box{width:min(480px,100%)}
+h1{font-size:34px;color:#ffd45b}
+button{font-size:17px;padding:13px 20px;border:0;border-radius:12px;background:#ffd45b;color:#352300;font-weight:bold}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-top:20px}
+.card{background:#ffffff18;border:1px solid #ffffff50;border-radius:12px;padding:14px 8px;min-height:125px;cursor:pointer}
+.card b{display:block;color:#ffda73;margin-bottom:8px}
+#message{position:absolute;top:26%;left:0;right:0;text-align:center;font-size:22px;font-weight:bold;text-shadow:2px 2px #000;pointer-events:none}
+.hidden{display:none!important}
+@media(max-width:500px){.cards{gap:5px}.card{padding:10px 5px;font-size:12px}.joy{width:105px;height:105px}.knob{left:28px;top:28px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+ <div class="panel">
+  <div>🐒 <span id="species">コモンマーモセット</span></div>
+  <div>Lv.<span id="level">1</span>　🍌 <span id="bananas">0</span></div>
+  <div>✨ 高級バナナ：<span id="gold">0</span></div>
+ </div>
+ <div class="panel" style="text-align:right">
+  <div>⏱ <span id="time">0:00</span></div>
+  <div>❤️ <span id="hp">100</span></div>
+  <div>撃破：<span id="kills">0</span></div>
+ </div>
+</div>
+
+<div id="message"></div>
+
+<div id="bottom">
+ <div class="joy" id="moveJoy"><div class="knob"></div></div>
+ <button id="special" disabled>✨特殊<br>0/3</button>
+ <div class="joy" id="attackJoy"><div class="knob"></div></div>
+</div>
+
+<div id="overlay">
+ <div id="box">
+  <h1>🐒 MONKEY SURVIVOR</h1>
+  <p>大量の人間から逃げ、生き残れ！</p>
+  <p>敵を倒してバナナを集め、猿を進化させよう。</p>
+  <p>左：移動　右：攻撃方向・長押しチャージ</p>
+  <button id="start">ゲームスタート</button>
+ </div>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+let W=innerWidth,H=innerHeight;
+
+function resize(){
+ W=canvas.width=innerWidth;
+ H=canvas.height=innerHeight;
+}
+resize();
+addEventListener("resize",resize);
+
+const $=id=>document.getElementById(id);
+
+const species=[
+ "コモンマーモセット","リスザル","ニホンザル",
+ "ヒヒ","チンパンジー","ゴリラ",
+ "巨大ゴリラ","伝説の大猿","森の王"
+];
+
+const skills=[
+ ["攻撃力上昇","通常攻撃のダメージ+25%",p=>p.damage*=1.25],
+ ["攻撃速度上昇","攻撃間隔を短縮",p=>p.rate*=.8],
+ ["攻撃範囲拡大","攻撃範囲+20%",p=>p.range*=1.2],
+ ["チャージ強化","チャージ攻撃の威力+50%",p=>p.chargePower*=1.5],
+ ["クリティカル率","確率で大ダメージ",p=>p.crit+=.08],
+ ["移動速度上昇","移動速度+15%",p=>p.speed*=1.15],
+ ["最大体力上昇","最大HP+30",p=>{p.maxHp+=30;p.hp+=30}],
+ ["回復能力","少しずつHP回復",p=>p.regen+=.3],
+ ["防御力上昇","受けるダメージ軽減",p=>p.defense+=2],
+ ["幸運","レアドロップ率上昇",p=>p.luck+=.08],
+ ["バナナ磁石","回収範囲+35%",p=>p.magnet*=1.35],
+ ["バナナ増量","獲得バナナ+1",p=>p.bonus++],
+ ["貫通攻撃","攻撃が敵を貫通",p=>p.pierce++],
+ ["チャージ短縮","チャージ時間短縮",p=>p.chargeTime*=.8],
+ ["金運","高級バナナ出現率上昇",p=>p.goldLuck+=.025],
+ ["爆発攻撃","撃破時に小爆発",p=>p.explode=true],
+ ["回復バナナ","取得時に少し回復",p=>p.bananaHeal=true],
+ ["巨大化","攻撃範囲を強化",p=>p.range*=1.15],
+ ["二連撃","通常攻撃が二連続",p=>p.double=true],
+ ["幸運の王","クリティカル率+15%",p=>p.crit+=.15]
+];
+
+let p,enemies,drops,particles,farms;
+let running=false;
+let elapsed=0,last=0,spawn=0,farmTimer=0;
+let kills=0,total=0,gold=0,level=1,levelNeed=12;
+let charge=0,attackCooldown=0;
+let move={x:0,y:0};
+let aim={x:1,y:0,active:false};
+let chargeHeld=false;
+let gameLoopActive=false;
+let levelUpQueue=0;
+let damageFlash=0;
+
+function reset(){
+ p={
+  x:W/2,y:H/2,hp:100,maxHp:100,
+  speed:190,damage:20,rate:.48,range:105,
+  crit:.08,defense:0,regen:0,magnet:115,
+  bonus:0,pierce:0,chargePower:3,chargeTime:1.25,
+  luck:0,goldLuck:.04,explode:false,
+  bananaHeal:false,double:false
+ };
+ enemies=[];drops=[];particles=[];farms=[];
+ elapsed=0;spawn=0;farmTimer=0;
+ kills=0;total=0;gold=0;level=1;
+ levelNeed=12;charge=0;attackCooldown=0;
+ move={x:0,y:0};aim={x:1,y:0,active:false};
+ chargeHeld=false;levelUpQueue=0;
+ updateHud();
+}
+
+function difficulty(){
+ return elapsed<240
+ ?1+elapsed/100
+ :2.4*Math.pow(1.65,(elapsed-240)/22);
+}
+
+function threshold(){
+ return Math.floor(12*Math.pow(level,1.35));
+}
+
+function updateHud(){
+ $("species").textContent=species[Math.min(8,Math.floor((level-1)/2))];
+ $("level").textContent=level;
+ $("bananas").textContent=total;
+ $("gold").textContent=gold;
+ $("hp").textContent=Math.ceil(p.hp);
+ $("kills").textContent=kills;
+ $("time").textContent=Math.floor(elapsed/60)+":"+String(Math.floor(elapsed%60)).padStart(2,"0");
+ $("special").textContent="✨特殊\n"+gold+"/3";
+ $("special").disabled=gold<3;
+}
+
+function message(s){
+ $("message").textContent=s;
+ setTimeout(()=>{
+  if($("message").textContent===s)$("message").textContent="";
+ },1200);
+}
+
+function spawnEnemy(){
+ let edge=Math.floor(Math.random()*4);
+ let x=edge===0?0:edge===1?W:Math.random()*W;
+ let y=edge===2?0:edge===3?H:Math.random()*H;
+ let d=difficulty(),r=Math.random();
+ let type=r<.12?"shooter":r<.24?"charger":r<.34?"brute":"chaser";
+ let hp=(type==="brute"?90:type==="shooter"?34:25)*d;
+
+ enemies.push({
+  x,y,hp,max:hp,
+  speed:(type==="charger"?135:type==="brute"?42:70)*Math.sqrt(d),
+  damage:Math.min(30,8*d),
+  r:type==="brute"?19:11,
+  type,state:"approach",timer:0,cd:1+Math.random()
+ });
+}
+
+function particle(x,y,color,n=7){
+ for(let i=0;i<n;i++){
+  particles.push({
+   x,y,vx:(Math.random()-.5)*180,
+   vy:(Math.random()-.5)*180,
+   t:.4+Math.random()*.4,color
+  });
+ }
+}
+
+function drop(x,y){
+ let isGold=Math.random()<(.035+p.goldLuck+p.luck*.15);
+ drops.push({
+  x,y,gold:isGold,
+  value:isGold?0:1+p.bonus,
+  r:isGold?10:6
+ });
+}
+
+function damageEnemy(e,dmg){
+ e.hp-=dmg;
+ particle(e.x,e.y,"#ffe28a",3);
+ if(e.hp<=0){
+  kills++;
+  drop(e.x,e.y);
+  if(p.explode){
+   for(let other of enemies){
+    if(other!==e&&Math.hypot(other.x-e.x,other.y-e.y)<65){
+     other.hp-=p.damage*.5;
+    }
+   }
+   particle(e.x,e.y,"#ff9c35",16);
+  }
+  return true;
+ }
+ return false;
+}
+
+function attack(power=1,charged=false){
+ let angle=Math.atan2(aim.y,aim.x);
+ let reach=p.range*(charged?1.65:1);
+ let halfAngle=charged?.95:.65;
+ let damage=p.damage*power*(charged?p.chargePower:1);
+
+ for(let e of enemies){
+  let vx=e.x-p.x,vy=e.y-p.y;
+  let dist=Math.hypot(vx,vy);
+  let diff=Math.atan2(
+   Math.sin(Math.atan2(vy,vx)-angle),
+   Math.cos(Math.atan2(vy,vx)-angle)
+  );
+
+  if(dist<reach+e.r&&Math.abs(diff)<halfAngle){
+   let crit=Math.random()<p.crit;
+   damageEnemy(e,damage*(crit?2.5:1));
+   if(crit)message("💥 CRITICAL!");
+  }
+ }
+ enemies=enemies.filter(e=>e.hp>0);
+ particle(
+  p.x+aim.x*55,p.y+aim.y*55,
+  charged?"#fff17a":"#eaffbd",
+  charged?20:9
+ );
+ if(charged)message("🌟 チャージ攻撃！");
+}
+
+function collect(){
+ for(let d of drops){
+  let dx=p.x-d.x,dy=p.y-d.y;
+  let dist=Math.hypot(dx,dy);
+
+  if(dist<p.magnet+10){
+   d.x+=(p.x-d.x)*.12;
+   d.y+=(p.y-d.y)*.12;
+  }
+
+  if(dist<20){
+   if(d.gold){
+    gold++;
+    message("✨高級バナナGET！");
+   }else{
+    total+=d.value;
+    if(p.bananaHeal)p.hp=Math.min(p.maxHp,p.hp+1);
+   }
+   d.taken=true;
+  }
+ }
+ drops=drops.filter(d=>!d.taken);
+
+ // レベルアップの判定。複数回分も処理する
+ while(total>=levelNeed){
+  total-=levelNeed;
+  level++;
+  levelNeed=threshold();
+  levelUpQueue++;
+ }
+
+ if(levelUpQueue>0&&!pausedForLevel){
+  showLevelUp();
+ }
+}
+
+let pausedForLevel=false;
+
+function showLevelUp(){
+ if(levelUpQueue<=0)return;
+
+ pausedForLevel=true;
+ running=false;
+ chargeHeld=false;
+ charge=0;
+
+ let choices=[...skills]
+  .sort(()=>Math.random()-.5)
+  .slice(0,3);
+
+ $("overlay").classList.remove("hidden");
+ $("box").innerHTML=`
+  <h1>LEVEL UP!</h1>
+  <p>レベル ${level} に進化！</p>
+  <div class="cards" id="cards"></div>
+ `;
+
+ choices.forEach(s=>{
+  let div=document.createElement("div");
+  div.className="card";
+  div.innerHTML=`<b>${s[0]}</b><small>${s[1]}</small>`;
+
+  div.onclick=()=>{
+   if(!pausedForLevel)return;
+
+   s[2](p);
+   levelUpQueue--;
+
+   if(levelUpQueue>0){
+    showLevelUp();
+    return;
+   }
+
+   pausedForLevel=false;
+   $("overlay").classList.add("hidden");
+   running=true;
+   last=performance.now();
+   updateHud();
+
+   // ゲームループが止まっている場合だけ再起動
+   if(!gameLoopActive){
+    gameLoopActive=true;
+    requestAnimationFrame(loop);
+   }
+  };
+
+  $("cards").appendChild(div);
+ });
+}
+
+function useSpecial(){
+ if(gold<3||!running)return;
+ gold-=3;
+
+ let type=Math.floor(Math.random()*4);
+
+ if(type===0){
+  p.damage*=1.8;
+  setTimeout(()=>p.damage/=1.8,10000);
+  message("🔥大暴走！");
+ }
+ if(type===1){
+  p.hp=p.maxHp;
+  message("💚全回復！");
+ }
+ if(type===2){
+  for(let e of enemies)e.hp-=p.damage*8;
+  enemies=enemies.filter(e=>e.hp>0);
+  message("🌟全体攻撃！");
+ }
+ if(type===3){
+  total+=Math.ceil(levelNeed*.7);
+  message("🍌進化促進！");
+ }
+ updateHud();
+}
+$("special").onclick=useSpecial;
+
+function hurt(e){
+ if(!running)return;
+ p.hp-=Math.max(1,e.damage-p.defense);
+ damageFlash=.15;
+ if(p.hp<=0){
+  p.hp=0;
+  gameOver();
+ }
+}
+
+function gameOver(){
+ if(!running)return;
+ running=false;
+ gameLoopActive=false;
+ $("overlay").classList.remove("hidden");
+
+ $("box").innerHTML=`
+  <h1>GAME OVER</h1>
+  <p>生存時間：${Math.floor(elapsed)}秒</p>
+  <p>獲得バナナ：${total}</p>
+  <p>高級バナナ：${gold}</p>
+  <p>撃破数：${kills}</p>
+  <p>到達レベル：${level}</p>
+  <p>進化：${species[Math.min(8,Math.floor((level-1)/2))]}</p>
+  <button onclick="restart()">もう一度遊ぶ</button>
+ `;
+}
+
+function restart(){
+ reset();
+ $("overlay").classList.add("hidden");
+ running=true;
+ gameLoopActive=true;
+ last=performance.now();
+ requestAnimationFrame(loop);
+}
+
+$("start").onclick=restart;
+
+function update(dt){
+ if(!running)return;
+
+ elapsed+=dt;
+ spawn+=dt;
+ farmTimer+=dt;
+
+ p.x=Math.max(15,Math.min(W-15,p.x+move.x*p.speed*dt));
+ p.y=Math.max(15,Math.min(H-15,p.y+move.y*p.speed*dt));
+ p.hp=Math.min(p.maxHp,p.hp+p.regen*dt);
+
+ attackCooldown-=dt;
+ if(aim.active&&attackCooldown<=0&&!chargeHeld){
+  attack();
+  if(p.double)attack(.65);
+  attackCooldown=p.rate;
+ }
+
+ if(chargeHeld){
+  charge=Math.min(1,charge+dt/p.chargeTime);
+ }
+
+ if(spawn>.8/Math.min(4,difficulty())){
+  spawn=0;
+  spawnEnemy();
+  if(Math.random()<.15)spawnEnemy();
+ }
+
+ if(farmTimer>35&&farms.length===0){
+  farmTimer=0;
+  farms.push({
+   x:100+Math.random()*(W-200),
+   y:100+Math.random()*(H-200),
+   r:65,t:8
+  });
+ }
+
+ for(let f of farms){
+  f.t-=dt;
+  if(Math.hypot(p.x-f.x,p.y-f.y)<f.r){
+   total+=dt*3;
+  }
+ }
+ farms=farms.filter(f=>f.t>0);
+
+ for(let e of enemies){
+  let dx=p.x-e.x,dy=p.y-e.y;
+  let d=Math.hypot(dx,dy)||1;
+  e.timer-=dt;
+  e.cd-=dt;
+
+  if(e.type==="charger"&&e.state==="approach"&&d<230){
+   e.state="warning";
+   e.timer=.65;
+  }
+
+  if(e.state==="warning"){
+   if(e.timer<=0){
+    e.state="charge";
+    e.timer=.55;
+   }
+  }else if(e.state==="charge"){
+   e.x+=dx/d*e.speed*3*dt;
+   e.y+=dy/d*e.speed*3*dt;
+   if(e.timer<=0)e.state="approach";
+  }else{
+   let direction=e.type==="shooter"&&d<200?-1:1;
+   e.x+=dx/d*e.speed*direction*dt;
+   e.y+=dy/d*e.speed*direction*dt;
+  }
+
+  if(e.type==="shooter"&&e.cd<=0&&d<350){
+   e.cd=2.2;
+   particles.push({
+    x:e.x,y:e.y,
+    vx:dx/d*220,vy:dy/d*220,
+    t:1.5,color:"#ff5e5e",projectile:true
+   });
+  }
+
+  if(e.type==="brute"&&d<75&&e.cd<=0){
+   e.cd=2;
+   e.state="warning";
+   e.timer=.5;
+  }
+
+  if(e.type==="brute"&&e.state==="warning"&&e.timer<=0){
+   if(d<90)hurt(e);
+   e.state="approach";
+   e.cd=2;
+  }
+
+  if(d<e.r+15)hurt(e);
+  if(!running)return;
+ }
+
+ for(let a of particles){
+  a.x+=a.vx*dt;
+  a.y+=a.vy*dt;
+  a.t-=dt;
+
+  if(a.projectile&&Math.hypot(a.x-p.x,a.y-p.y)<16){
+   hurt({damage:12});
+   a.t=0;
+  }
+  if(!running)return;
+ }
+
+ particles=particles.filter(a=>a.t>0);
+ collect();
+ updateHud();
+}
+
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ ctx.fillStyle="#4c8046";
+ ctx.fillRect(0,0,W,H);
+
+ ctx.strokeStyle="#ffffff0d";
+ ctx.lineWidth=1;
+ for(let x=0;x<W;x+=45){
+  ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke();
+ }
+ for(let y=0;y<H;y+=45){
+  ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();
+ }
+
+ for(let f of farms){
+  ctx.beginPath();
+  ctx.arc(f.x,f.y,f.r,0,Math.PI*2);
+  ctx.fillStyle="#ffe66d55";
+  ctx.fill();
+  ctx.strokeStyle="#fff18b";
+  ctx.stroke();
+  ctx.font="25px sans-serif";
+  ctx.fillText("🍌",f.x-13,f.y+9);
+ }
+
+ // 攻撃範囲
+ if(aim.active){
+  let a=Math.atan2(aim.y,aim.x);
+  let r=p.range*(1+charge*.65);
+  let half=.65+charge*.3;
+
+  ctx.beginPath();
+  ctx.moveTo(p.x,p.y);
+  ctx.arc(p.x,p.y,r,a-half,a+half);
+  ctx.closePath();
+
+  ctx.fillStyle=charge>.1?"#ffe45b55":"#e9ffbd30";
+  ctx.fill();
+  ctx.strokeStyle=charge>.1?"#fff06b":"#dfffba";
+  ctx.lineWidth=2;
+  ctx.stroke();
+ }
+
+ for(let d of drops){
+  ctx.font=d.gold?"22px sans-serif":"16px sans-serif";
+  ctx.fillText(d.gold?"✨":"🍌",d.x-9,d.y+7);
+ }
+
+ for(let e of enemies){
+  ctx.fillStyle=
+   e.type==="brute"?"#794c36":
+   e.type==="shooter"?"#a83e4c":
+   e.type==="charger"?"#d58b37":"#444";
+
+  ctx.beginPath();
+  ctx.arc(e.x,e.y,e.r,0,Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle="white";
+  ctx.font="13px sans-serif";
+  ctx.textAlign="center";
+  ctx.fillText(
+   e.type==="brute"?"🛡":
+   e.type==="shooter"?"🏹":
+   e.type==="charger"?"⚡":"👤",
+   e.x,e.y+5
+  );
+
+  ctx.fillStyle="#311";
+  ctx.fillRect(e.x-15,e.y-e.r-9,30,4);
+  ctx.fillStyle="#f55";
+  ctx.fillRect(e.x-15,e.y-e.r-9,30*Math.max(0,e.hp/e.max),4);
+
+  if(e.state==="warning"){
+   ctx.beginPath();
+   ctx.arc(e.x,e.y,e.r+12,0,Math.PI*2);
+   ctx.strokeStyle="#ffdf47";
+   ctx.stroke();
+  }
+ }
+
+ for(let a of particles){
+  ctx.globalAlpha=Math.max(0,a.t);
+  ctx.fillStyle=a.color;
+  ctx.beginPath();
+  ctx.arc(a.x,a.y,a.projectile?6:3,0,Math.PI*2);
+  ctx.fill();
+  ctx.globalAlpha=1;
+ }
+
+ // プレイヤー
+ ctx.fillStyle="#f0bd58";
+ ctx.beginPath();
+ ctx.arc(p.x,p.y,16,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.font="25px sans-serif";
+ ctx.textAlign="center";
+ ctx.fillText("🐒",p.x,p.y+9);
+
+ if(chargeHeld){
+  ctx.strokeStyle="#fff16c";
+  ctx.lineWidth=4;
+  ctx.beginPath();
+  ctx.arc(p.x,p.y,26,-Math.PI/2,-Math.PI/2+Math.PI*2*charge);
+  ctx.stroke();
+ }
+
+ if(damageFlash>0){
+  ctx.fillStyle="#ff000033";
+  ctx.fillRect(0,0,W,H);
+  damageFlash-=.016;
+ }
+}
+
+function loop(now){
+ if(!running){
+  gameLoopActive=false;
+  return;
+ }
+
+ let dt=Math.min(.04,(now-last)/1000);
+ last=now;
+
+ update(dt);
+ draw();
+
+ if(running){
+  requestAnimationFrame(loop);
+ }else{
+  gameLoopActive=false;
+ }
+}
+
+function setupJoy(id,key){
+ let el=$(id);
+ let knob=el.querySelector(".knob");
+ let active=false;
+
+ function set(e){
+  let r=el.getBoundingClientRect();
+  let cx=r.left+r.width/2;
+  let cy=r.top+r.height/2;
+  let dx=e.clientX-cx;
+  let dy=e.clientY-cy;
+  let len=Math.hypot(dx,dy);
+  let max=38;
+
+  if(len>max){
+   dx=dx/len*max;
+   dy=dy/len*max;
+  }
+
+  knob.style.transform=`translate(${dx}px,${dy}px)`;
+
+  if(key==="move"){
+   move={x:dx/max,y:dy/max};
+  }else{
+   let l=Math.hypot(dx,dy);
+   aim={
+    x:l?dx/l:1,
+    y:l?dy/l:0,
+    active:l>5
+   };
+  }
+ }
+
+ function end(){
+  active=false;
+  knob.style.transform="translate(0,0)";
+
+  if(key==="move"){
+   move={x:0,y:0};
+  }else{
+   aim.active=false;
+   chargeHeld=false;
+
+   if(charge>.12&&running){
+    attack(1, true);
+   }
+   charge=0;
+  }
+ }
+
+ el.addEventListener("pointerdown",e=>{
+  e.preventDefault();
+  active=true;
+  el.setPointerCapture(e.pointerId);
+  set(e);
+
+  if(key==="attack"){
+   chargeHeld=true;
+   charge=0;
+  }
+ });
+
+ el.addEventListener("pointermove",e=>{
+  if(active)set(e);
+ });
+
+ el.addEventListener("pointerup",end);
+ el.addEventListener("pointercancel",end);
+}
+
+setupJoy("moveJoy","move");
+setupJoy("attackJoy","attack");
+</script>
+</body>
+</html>
